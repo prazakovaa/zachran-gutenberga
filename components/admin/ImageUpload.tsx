@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { downscaleImage } from "@/lib/image";
 
 const BUCKET = "gutenberg-photos";
 const FOLDER = "backgrounds";
@@ -11,28 +12,6 @@ type Props = {
   value: string | null;
   onChange: (url: string | null) => void;
 };
-
-/** Zmenší a překóduje fotku ještě v prohlížeči – z foťáku chodí snímky
-    přes 5 MB, což by se na mobilních datech ve škole načítalo věčnost. */
-async function downscale(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, MAX_WIDTH / bitmap.width);
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Nepodařilo se zpracovat obrázek.");
-  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error("Převod se nezdařil."))),
-      "image/webp",
-      0.82
-    );
-  });
-}
 
 function safeName(name: string) {
   return name
@@ -54,7 +33,7 @@ export default function ImageUpload({ value, onChange }: Props) {
     setErr("");
     setBusy(true);
     try {
-      const blob = await downscale(file);
+      const blob = await downscaleImage(file, MAX_WIDTH);
       const path = `${FOLDER}/${Date.now()}-${safeName(file.name)}.webp`;
 
       const { error } = await supabase.storage

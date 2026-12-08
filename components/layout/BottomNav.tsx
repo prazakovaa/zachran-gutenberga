@@ -5,9 +5,11 @@ import { useRouter } from "next/navigation";
 type Props = {
   showQR?: boolean;
   onQRClick?: () => void;
+  /** Místo QR kódu ukázat uprostřed tlačítko „Hra“ – návrat k rozehrané otázce. */
+  showGame?: boolean;
 };
 
-export default function BottomNav({ showQR = true, onQRClick }: Props) {
+export default function BottomNav({ showQR = true, onQRClick, showGame = false }: Props) {
   const router = useRouter();
 
   return (
@@ -41,6 +43,22 @@ export default function BottomNav({ showQR = true, onQRClick }: Props) {
                 </svg>
               </div>
               <span className="text-[13px] font-bold text-paper/90">QR kód</span>
+            </button>
+          )}
+
+          {!showQR && showGame && (
+            <button
+              onClick={() => router.push("/story")}
+              className="flex flex-col items-center gap-1.5 -mt-9 group"
+            >
+              <div className="w-[68px] h-[68px] rounded-[22px] bg-ink border-2 border-paper/40 flex items-center justify-center shadow-lg shadow-ink/60 transition-transform group-active:scale-95">
+                {/* otevřená kniha */}
+                <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+                  <path d="M12 6.5C10.2 5 7.6 4.5 4 4.5v13c3.6 0 6.2.5 8 2 1.8-1.5 4.4-2 8-2v-13c-3.6 0-6.2.5-8 2z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                  <path d="M12 6.5v13" stroke="currentColor" strokeWidth="1.8" />
+                </svg>
+              </div>
+              <span className="text-[13px] font-bold text-paper/90">Hra</span>
             </button>
           )}
 

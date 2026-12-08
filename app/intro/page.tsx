@@ -6,6 +6,7 @@ import MobileContainer from "@/components/layout/MobileContainer";
 import TypeWriter from "./components/TypeWriter";
 import SceneArt from "@/components/layout/SceneArt";
 import { SLIDES } from "./slides";
+import { useGameTexts } from "@/lib/gameTexts";
 
 /* Délky přechodu mezi slidy (ms). */
 const FLASH_OUT = 420;   // jak dlouho trvá prolnutí do barvy
@@ -23,7 +24,10 @@ export default function IntroPage() {
   const [exiting, setExiting] = useState(true);
   const lockTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const { texts, loaded: textsLoaded } = useGameTexts();
   const slide = SLIDES[current];
+  // Text slidu upravuje editor v adminu (záložka Texty); výchozí je v slides.ts.
+  const slideText = texts[`intro_${slide.id}`] ?? slide.text;
   const isLast = current === SLIDES.length - 1;
   const flash = slide.flash ?? "none";
 
@@ -101,12 +105,14 @@ export default function IntroPage() {
           }`}
         >
           <p className="text-white text-lg leading-relaxed font-medium mb-6 min-h-[72px]">
-            <TypeWriter
-              key={current}
-              text={slide.text}
-              speed={36}
-              onDone={handleTextDone}
-            />
+            {textsLoaded && (
+              <TypeWriter
+                key={current}
+                text={slideText}
+                speed={36}
+                onDone={handleTextDone}
+              />
+            )}
           </p>
 
           <div

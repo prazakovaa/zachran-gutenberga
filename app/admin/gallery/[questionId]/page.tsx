@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { useStaff } from "@/lib/staff";
+import AdminGate from "@/components/admin/AdminGate";
 import type { Database } from "@/types/database";
 
 type Question = Database["public"]["Tables"]["questions"]["Row"];
@@ -12,20 +15,23 @@ type Group = Database["public"]["Tables"]["groups"]["Row"];
 type PhotoAnswer = Answer & { group?: Group };
 
 export default function GalleryPage() {
+  const staff = useStaff();
+  return (
+    <AdminGate {...staff}>
+      <Gallery />
+    </AdminGate>
+  );
+}
+
+function Gallery() {
   const params = useParams();
   const questionId = parseInt(params.questionId as string);
 
-  const [authed, setAuthed] = useState(false);
   const [question, setQuestion] = useState<Question | null>(null);
   const [photos, setPhotos] = useState<PhotoAnswer[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (localStorage.getItem("admin_auth") === "1") setAuthed(true);
-  }, []);
-
   const load = useCallback(async () => {
-    setLoading(true);
     const { data: q } = await supabase
       .from("questions").select("*").eq("id", questionId).single();
     setQuestion(q ?? null);
@@ -56,15 +62,10 @@ export default function GalleryPage() {
     setLoading(false);
   }, [questionId]);
 
-  useEffect(() => { if (authed) load(); }, [authed, load]);
-
-  if (!authed) {
-    return (
-      <div className="min-h-screen bg-gray-950 text-white flex items-center justify-center">
-        <a href="/admin" className="text-blue-400 underline">Přihlas se v adminu</a>
-      </div>
-    );
-  }
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- načtení dat; stav se mění až po odpovědi databáze
+    load();
+  }, [load]);
 
   if (loading) {
     return <div className="min-h-screen bg-black text-white flex items-center justify-center animate-pulse">Načítám…</div>;
@@ -73,7 +74,7 @@ export default function GalleryPage() {
   return (
     <div className="min-h-screen bg-gray-950 text-white">
       <div className="flex items-center gap-3 px-6 py-4 bg-gray-950/80 backdrop-blur border-b border-white/10 sticky top-0 z-10">
-        <a href="/admin" className="text-white/40 hover:text-white text-sm">← Admin</a>
+        <Link href="/admin" className="text-white/40 hover:text-white text-sm">← Admin</Link>
         <span className="text-white/20">|</span>
         <span className="text-sm">
           🖼️ Fotogalerie — otázka #{question?.order_number ?? questionId}

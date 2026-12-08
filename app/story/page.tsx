@@ -7,20 +7,23 @@ import MobileContainer from "@/components/layout/MobileContainer";
 
 export default function StoryPage() {
   const router = useRouter();
-  const { session } = useSession();
+  const { session, loaded } = useSession();
 
   useEffect(() => {
+    // Počkáme na načtení hry ze sessionStorage – jinak by obnovení stránky
+    // hráče vyhodilo na úvod.
+    if (!loaded) return;
     if (!session) {
       router.replace("/");
       return;
     }
 
-    const order = session.questionOrder ?? ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "q10"];
+    const order = session.questionOrder ?? [];
     const idx = session.currentQuestionIndex ?? 0;
     const qrValue = order[idx];
 
-    router.replace(`/story/questions/${qrValue}`)
-  }, [session, router]);
+    router.replace(qrValue ? `/story/questions/${encodeURIComponent(qrValue)}` : "/story/end");
+  }, [loaded, session, router]);
 
   return (
     <MobileContainer>

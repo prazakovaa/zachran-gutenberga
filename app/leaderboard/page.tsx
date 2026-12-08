@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import MobileContainer from "@/components/layout/MobileContainer";
 import BottomNav from "@/components/layout/BottomNav";
@@ -19,63 +19,59 @@ export default function LeaderboardPage() {
   const router = useRouter();
   const { session, loaded } = useSession();
   const [rows, setRows] = useState<LeaderRow[]>([]);
-  const [yourClassName, setYourClassName] = useState<string>("");
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    if (!session) return;
-
-    let query = supabase
-      .from("groups")
-      .select("id, name, total_points, class_id, is_solo")
-      .order("total_points", { ascending: false });
-
-    if (session.mode === "group" && session.classId) {
-      query = query.eq("class_id", session.classId);
-    } else if (session.mode === "solo") {
-      query = query.eq("is_solo", true);
-    }
-
-    const { data } = await query;
-
-    /* Hráči bez jediného bodu se v žebříčku neukazují – jinak by seznam
-       zaplnily prázdné účty. Výjimkou je ten, kdo se dívá: svoje místo
-       má vidět vždycky, i s nulou. */
-    const visible = (data ?? []).filter(
-      (g) => (g.total_points ?? 0) > 0 || g.id === session.groupId
-    );
-
-    setRows(
-      visible.map((g, i) => ({
-        id: g.id,
-        name: g.name,
-        total_points: g.total_points ?? 0,
-        rank: i + 1,
-        isYou: g.id === session.groupId,
-      }))
-    );
-
-    if (session.classId) {
-      const { data: cls } = await supabase
-        .from("classes")
-        .select("name")
-        .eq("id", session.classId)
-        .single();
-      setYourClassName(cls?.name ?? "");
-    }
-    setLoading(false);
-  }, [session]);
+  const mode = session?.mode;
+  const groupId = session?.groupId;
+  const classId = session?.classId;
+  const yourClassName = session?.className ?? "";
 
   useEffect(() => {
     if (!loaded) return;
-    if (!session) { router.replace("/"); return; }
-    load();
-  }, [loaded, session, load, router]);
+    if (!mode) { router.replace("/"); return; }
+    let active = true;
 
-  useEffect(() => {
+    const load = async () => {
+      let query = supabase
+        .from("groups")
+        .select("id, name, total_points, class_id, is_solo")
+        .order("total_points", { ascending: false });
+
+      if (mode === "group" && classId) {
+        query = query.eq("class_id", classId);
+      } else if (mode === "solo") {
+        query = query.eq("is_solo", true);
+      }
+
+      const { data, error } = await query;
+      if (!active || error) return; // při výpadku necháme poslední známé pořadí
+
+      /* Hráči bez jediného bodu se v žebříčku neukazují – jinak by seznam
+         zaplnily prázdné účty. Výjimkou je ten, kdo se dívá: svoje místo
+         má vidět vždycky, i s nulou. */
+      const visible = (data ?? []).filter(
+        (g) => (g.total_points ?? 0) > 0 || g.id === groupId
+      );
+
+      setRows(
+        visible.map((g, i) => ({
+          id: g.id,
+          name: g.name,
+          total_points: g.total_points ?? 0,
+          rank: i + 1,
+          isYou: g.id === groupId,
+        }))
+      );
+      setLoading(false);
+    };
+
+    load();
     const t = setInterval(load, 5000);
-    return () => clearInterval(t);
-  }, [load]);
+    return () => {
+      active = false;
+      clearInterval(t);
+    };
+  }, [loaded, mode, groupId, classId, router]);
 
   if (!session) return null;
 
@@ -157,7 +153,7 @@ export default function LeaderboardPage() {
       )}
 
       <div className="flex-1" />
-      <BottomNav showQR={false} />
+      <BottomNav showQR={false} showGame />
       <div className="pb-24" />
     </MobileContainer>
   );

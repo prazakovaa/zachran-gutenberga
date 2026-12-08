@@ -30,7 +30,7 @@ export type Database = {
         };
         Relationships: [];
       };
-            groups: {
+      groups: {
         Row: {
           class_id: string | null;
           created_at: string;
@@ -40,6 +40,7 @@ export type Database = {
           question_order: string[];
           total_points: number | null;
           user_id: string | null;
+          secret: string;
         };
         Insert: {
           class_id?: string | null;
@@ -50,6 +51,7 @@ export type Database = {
           question_order: string[];
           total_points?: number | null;
           user_id?: string | null;
+          secret?: string;
         };
         Update: {
           class_id?: string | null;
@@ -60,6 +62,7 @@ export type Database = {
           question_order?: string[];
           total_points?: number | null;
           user_id?: string | null;
+          secret?: string;
         };
         Relationships: [];
       };
@@ -139,8 +142,8 @@ export type Database = {
           order_number: number;
           qr_value: string;
           question_text: string;
-          question_text_2: string | null;
-          correct_answer_2: string | null;
+          question_text_2?: string | null;
+          correct_answer_2?: string | null;
         };
         Update: {
           answer_mode?: string;
@@ -162,12 +165,44 @@ export type Database = {
         };
         Relationships: [];
       };
+      game_texts: {
+        Row: { key: string; value: string; updated_at: string | null };
+        Insert: { key: string; value?: string; updated_at?: string | null };
+        Update: { key?: string; value?: string; updated_at?: string | null };
+        Relationships: [];
+      };
+      staff: {
+        Row: { user_id: string; role: "editor" | "lektor"; name: string | null; created_at: string };
+        Insert: { user_id: string; role: "editor" | "lektor"; name?: string | null; created_at?: string };
+        Update: { user_id?: string; role?: "editor" | "lektor"; name?: string | null; created_at?: string };
+        Relationships: [];
+      };
+      answer_attempts: {
+        Row: { group_id: string; question_id: number; attempts: number };
+        Insert: { group_id: string; question_id: number; attempts?: number };
+        Update: { group_id?: string; question_id?: number; attempts?: number };
+        Relationships: [];
+      };
     };
     Views: { [_ in never]: never };
     Functions: {
-      increment_group_points: {
-        Args: { gid: string; pts: number };
-        Returns: undefined;
+      is_staff: { Args: Record<string, never>; Returns: boolean };
+      is_editor: { Args: Record<string, never>; Returns: boolean };
+      find_class: { Args: { p_pin: string }; Returns: { id: string; name: string }[] };
+      create_group: {
+        Args: { p_name: string; p_pin: string | null; p_order: string[] };
+        Returns: { id: string; secret: string; name: string; class_id: string | null; class_name: string | null }[];
+      };
+      rename_solo_group: { Args: { p_group: string; p_secret: string; p_name: string }; Returns: string };
+      group_answer_count: { Args: { p_group: string; p_secret: string }; Returns: number };
+      question_state: { Args: { p_group: string; p_secret: string; p_question: number }; Returns: Json };
+      submit_answer: {
+        Args: { p_group: string; p_secret: string; p_question: number; p_answer: string; p_answer_2: string | null };
+        Returns: Json;
+      };
+      submit_photo: {
+        Args: { p_group: string; p_secret: string; p_question: number; p_photo_url: string };
+        Returns: Json;
       };
     };
     Enums: { [_ in never]: never };

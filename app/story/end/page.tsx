@@ -5,33 +5,39 @@ import { useRouter } from "next/navigation";
 import MobileContainer from "@/components/layout/MobileContainer";
 import { supabase } from "@/lib/supabase";
 import { useSession } from "@/lib/session";
+import { useGameTexts } from "@/lib/gameTexts";
 
 export default function EndPage() {
   const router = useRouter();
   const { session, clearSession } = useSession();
   const [totalPoints, setTotalPoints] = useState<number | null>(null);
+  // Nadpis a text upravuje editor v adminu (záložka Texty).
+  const { texts, loaded: textsLoaded } = useGameTexts();
+
+  const groupId = session?.groupId;
 
   useEffect(() => {
-    if (session?.groupId) {
-      supabase
-        .from("groups")
-        .select("total_points")
-        .eq("id", session.groupId)
-        .single()
-        .then(({ data }) => {
-          if (data) setTotalPoints(data.total_points);
-        });
-    }
-  }, [session]);
+    if (!groupId) return;
+    supabase
+      .from("groups")
+      .select("total_points")
+      .eq("id", groupId)
+      .single()
+      .then(({ data }) => {
+        if (data) setTotalPoints(data.total_points);
+      });
+  }, [groupId]);
 
   return (
     <MobileContainer>
       <div className="flex-1 flex flex-col items-center justify-center px-6 gap-6 text-center">
         <div className="text-6xl mb-2">📚</div>
-        <h1 className="text-4xl font-extrabold">Gratulujeme!</h1>
-        <p className="text-white/70 text-lg leading-relaxed max-w-xs">
-          Pomohl jsi Gutenbergovi poznat celou knihovnu. Výborná práce!
-        </p>
+        <div className={`flex flex-col gap-6 transition-opacity duration-300 ${textsLoaded ? "opacity-100" : "opacity-0"}`}>
+          <h1 className="text-4xl font-extrabold">{texts.end_title}</h1>
+          <p className="text-white/70 text-lg leading-relaxed max-w-xs whitespace-pre-line">
+            {texts.end_text}
+          </p>
+        </div>
 
         {session?.mode === "group" && totalPoints !== null && (
           <div className="bg-white/10 rounded-2xl px-8 py-5 mt-2">

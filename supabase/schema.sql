@@ -1,8 +1,13 @@
 -- ============================================================
 -- Zachraň Gutenberga – Supabase schema
--- Spusť celý tento soubor v Supabase > SQL Editor > New query
--- (Pro EXISTUJÍCÍ databázi nespouštěj tohle, ale
---  supabase/migration_legend_gutenberg_note.sql)
+-- NOVÁ databáze:
+--   1) Supabase → Storage → New bucket "gutenberg-photos" (Public)
+--   2) Spusť celý tento soubor v Supabase > SQL Editor > New query
+--   3) Hned potom spusť supabase/migration_security_roles.sql
+--      (pravidla přístupu, role knihoven, funkce pro hráče)
+--
+-- EXISTUJÍCÍ databázi tímhle souborem nepřepisuj – pro ni jsou
+-- soubory migration_*.sql.
 -- ============================================================
 
 -- 1. TŘÍDY (vytvořeny knihovníkem, obsahují PIN)
@@ -48,6 +53,8 @@ CREATE TABLE questions (
   legend_text     TEXT NOT NULL DEFAULT '',  -- Legenda: úvod + doplňující text
   question_text   TEXT NOT NULL,             -- znění otázky (u foto: co mají vyfotit)
   correct_answer  TEXT DEFAULT '',           -- správná odpověď (u foto prázdná)
+  question_text_2 TEXT,                      -- volitelná druhá podotázka
+  correct_answer_2 TEXT,                     -- odpovědi na druhou podotázku
   gutenberg_hint  TEXT,                      -- nápověda PŘED otázkou (bublina u legendy)
   gutenberg_note  TEXT,                      -- poznámka PO správné odpovědi
   qr_value        TEXT NOT NULL UNIQUE,      -- hodnota v QR kódu (např. "q1")
@@ -64,50 +71,8 @@ CREATE UNIQUE INDEX questions_one_fixed_first
 CREATE UNIQUE INDEX questions_one_fixed_last
   ON questions (is_fixed_last) WHERE is_fixed_last;
 
--- ============================================================
--- RLS (Row Level Security) – základní bezpečnostní pravidla
--- ============================================================
-
-ALTER TABLE classes   ENABLE ROW LEVEL SECURITY;
-ALTER TABLE groups    ENABLE ROW LEVEL SECURITY;
-ALTER TABLE answers   ENABLE ROW LEVEL SECURITY;
-ALTER TABLE questions ENABLE ROW LEVEL SECURITY;
-
--- Otázky: všichni mohou číst (hra je veřejná)
-CREATE POLICY "questions_read" ON questions
-  FOR SELECT TO anon, authenticated USING (true);
-
--- Třídy: všichni mohou číst (potřebujeme PIN lookup)
-CREATE POLICY "classes_read" ON classes
-  FOR SELECT TO anon, authenticated USING (true);
-
--- Skupiny: všichni mohou číst a vytvářet, editovat jen vlastní (přes group_id)
-CREATE POLICY "groups_read" ON groups
-  FOR SELECT TO anon, authenticated USING (true);
-
-CREATE POLICY "groups_insert" ON groups
-  FOR INSERT TO anon, authenticated WITH CHECK (true);
-
-CREATE POLICY "groups_update" ON groups
-  FOR UPDATE TO anon, authenticated USING (true);
-
--- Odpovědi: všichni mohou vkládat a číst
-CREATE POLICY "answers_read" ON answers
-  FOR SELECT TO anon, authenticated USING (true);
-
-CREATE POLICY "answers_insert" ON answers
-  FOR INSERT TO anon, authenticated WITH CHECK (true);
-
--- ============================================================
--- FUNKCE pro atomické přičítání bodů
--- ============================================================
-
-CREATE OR REPLACE FUNCTION increment_group_points(gid UUID, pts INTEGER)
-RETURNS VOID AS $$
-BEGIN
-  UPDATE groups SET total_points = total_points + pts WHERE id = gid;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+-- Pravidla přístupu (RLS), role knihovnic a funkce pro hráče
+-- jsou v supabase/migration_security_roles.sql.
 
 -- ============================================================
 -- UKÁZKOVÁ DATA – 10 otázek pro příběh

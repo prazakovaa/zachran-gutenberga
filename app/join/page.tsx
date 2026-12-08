@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import MobileContainer from "@/components/layout/MobileContainer";
 import Button from "@/components/ui/Button";
@@ -7,57 +7,66 @@ import { supabase } from "@/lib/supabase";
 import { useSession } from "@/lib/session";
 import { generateQuestionOrder } from "@/lib/questionOrder";
 
+type FoundClass = { id: string; name: string };
+
 function JoinContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { setSession } = useSession();
   const [pin, setPin] = useState("");
   const [groupName, setGroupName] = useState("");
-  const [classId, setClassId] = useState<string | null>(null);
+  const [foundClass, setFoundClass] = useState<FoundClass | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [checkingPin, setCheckingPin] = useState(false);
   const [autoFilled, setAutoFilled] = useState(false);
+  const autoFillDone = useRef(false);
 
   const handlePinChange = async (value: string) => {
     const cleaned = value.replace(/\D/g, "").slice(0, 6);
     setPin(cleaned);
-    setClassId(null);
+    setFoundClass(null);
     setError("");
     if (cleaned.length === 6) {
       setCheckingPin(true);
-      const { data, error: dbErr } = await supabase
-        .from("classes").select("id, name").eq("pin", cleaned).single();
+      const { data, error: dbErr } = await supabase.rpc("find_class", { p_pin: cleaned });
       setCheckingPin(false);
-      if (dbErr || !data) setError("PIN třídy nenalezen.");
-      else setClassId(data.id);
+      const cls = data?.[0];
+      if (dbErr) setError("Nepodařilo se ověřit PIN. Zkontroluj připojení a zkus to znovu.");
+      else if (!cls) setError("PIN třídy nenalezen.");
+      else setFoundClass(cls);
     }
   };
 
+  // PIN z QR kódu (/join?pin=123456) vyplníme jen jednou.
   useEffect(() => {
     const urlPin = searchParams.get("pin");
-    if (urlPin && /^\d{6}$/.test(urlPin) && !autoFilled) {
+    if (autoFillDone.current || !urlPin || !/^\d{6}$/.test(urlPin)) return;
+    autoFillDone.current = true;
+    queueMicrotask(() => {
       setAutoFilled(true);
       handlePinChange(urlPin);
-    }
+    });
   }, [searchParams]);
 
   const handleJoin = async () => {
-    if (!classId || !groupName.trim()) return;
+    if (!foundClass || !groupName.trim() || loading) return;
     setLoading(true);
     setError("");
     const order = await generateQuestionOrder();
-    const { data: group, error: dbErr } = await supabase
-      .from("groups").insert({
-        class_id: classId,
-        name: groupName.trim(),
-        question_order: order,
-        total_points: 0,
-        is_solo: false,
-      }).select().single();
+    const { data, error: dbErr } = await supabase.rpc("create_group", {
+      p_name: groupName.trim(),
+      p_pin: pin,
+      p_order: order,
+    });
+    const group = data?.[0];
 
     if (dbErr || !group) {
-      setError("Nepodařilo se vytvořit skupinu. Zkus to znovu.");
+      setError(
+        dbErr?.message.includes("PIN_NOT_FOUND")
+          ? "PIN třídy už neplatí. Zeptej se vyučujícího."
+          : "Nepodařilo se vytvořit skupinu. Zkus to znovu."
+      );
       setLoading(false);
       return;
     }
@@ -65,15 +74,17 @@ function JoinContent() {
     setSession({
       mode: "group",
       groupId: group.id,
+      groupSecret: group.secret,
       groupName: group.name,
-      classId,
+      classId: group.class_id,
+      className: group.class_name,
       questionOrder: order,
       currentQuestionIndex: 0,
     });
     router.push("/intro");
   };
 
-  const pinValid = classId !== null;
+  const pinValid = foundClass !== null;
 
   return (
     <MobileContainer bg="/backgrounds/bg1.webp" bgOpacity={10}>

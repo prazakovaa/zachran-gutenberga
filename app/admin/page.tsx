@@ -1,9 +1,13 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { QRCodeSVG } from "qrcode.react";
-import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { useStaff, signOutStaff } from "@/lib/staff";
+import AdminGate from "@/components/admin/AdminGate";
+import TextsTab from "@/components/admin/TextsTab";
+import { useOrigin } from "@/lib/useOrigin";
 import type { Database } from "@/types/database";
 import QuestionQRDownload from "@/components/admin/QuestionQRDownload";
 import ImageUpload from "@/components/admin/ImageUpload";
@@ -13,49 +17,8 @@ type ClassRow = Database["public"]["Tables"]["classes"]["Row"];
 type Group = Database["public"]["Tables"]["groups"]["Row"];
 type Answer = Database["public"]["Tables"]["answers"]["Row"];
 
-const ADMIN_PASSWORD = process.env.NEXT_PUBLIC_ADMIN_PASSWORD ?? "gutenberg2024";
-
 function generatePin(): string {
   return String(Math.floor(100000 + Math.random() * 900000));
-}
-
-// ─── Login ────────────────────────────────────────────────────────────────────
-function AdminLogin({ onLogin }: { onLogin: () => void }) {
-  const [pw, setPw] = useState("");
-  const [err, setErr] = useState(false);
-
-  const handleLogin = () => {
-    if (pw === ADMIN_PASSWORD) {
-      localStorage.setItem("admin_auth", "1");
-      onLogin();
-    } else {
-      setErr(true);
-    }
-  };
-
-  return (
-    <div className="min-h-screen bg-gray-950 text-white flex items-center justify-center">
-      <div className="w-full max-w-sm px-6 flex flex-col gap-4">
-        <h1 className="text-2xl font-bold text-center mb-4">Admin — Zachraň Gutenberga</h1>
-        <input
-          type="password"
-          value={pw}
-          onChange={(e) => { setPw(e.target.value); setErr(false); }}
-          onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-          placeholder="Heslo"
-          className={`w-full bg-white/10 border rounded-xl px-4 py-3 outline-none text-white
-                      placeholder:text-white/40 ${err ? "border-red-500" : "border-white/20"}`}
-        />
-        {err && <p className="text-red-400 text-sm">Špatné heslo.</p>}
-        <button
-          onClick={handleLogin}
-          className="w-full bg-blue-600 hover:bg-blue-500 rounded-xl py-3 font-bold"
-        >
-          Přihlásit se
-        </button>
-      </div>
-    </div>
-  );
 }
 
 // ─── Group detail modal ───────────────────────────────────────────────────────
@@ -76,7 +39,6 @@ function GroupDetailModal({
   const [gradeInputs, setGradeInputs] = useState<Record<string, { points: number; comment: string }>>({});
 
   const loadAnswers = useCallback(async () => {
-    setLoading(true);
     const { data } = await supabase
       .from("answers")
       .select("*")
@@ -90,7 +52,10 @@ function GroupDetailModal({
     setLoading(false);
   }, [group.id, questions]);
 
-  useEffect(() => { loadAnswers(); }, [loadAnswers]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- načtení dat; stav se mění až po odpovědi databáze
+    loadAnswers();
+  }, [loadAnswers]);
 
   const handleGrade = async (answerId: string, maxPoints: number) => {
     const input = gradeInputs[answerId];
@@ -101,7 +66,7 @@ function GroupDetailModal({
     const answer = answers.find((a) => a.id === answerId);
     if (!answer) { setGrading(null); return; }
 
-    // 1) Ulož admin hodnocení
+    // Body skupiny přepočítá databáze sama podle bodů v odpovědích.
     const { error } = await supabase
       .from("answers")
       .update({
@@ -113,13 +78,6 @@ function GroupDetailModal({
       .eq("id", answerId);
 
     if (error) { alert("Chyba: " + error.message); setGrading(null); return; }
-
-    // 2) Přičti body ke skupině (nahradí 0 z původního vložení)
-    const oldPoints = answer.points_earned ?? 0;
-    const delta = pts - oldPoints;
-    if (delta !== 0) {
-      await supabase.rpc("increment_group_points", { gid: group.id, pts: delta });
-    }
 
     setGrading(null);
     await loadAnswers();
@@ -189,7 +147,8 @@ function GroupDetailModal({
                   )}
 
                   {/* Admin hodnocení (jen pro foto, nebo pro text kde admin chce upravit body) */}
-                  {(isPhoto || true) && (
+                  {(
+
                     <div className="border-t border-white/10 pt-3 mt-2">
                       {isGraded ? (
                         <div className="flex items-center justify-between">
@@ -199,7 +158,7 @@ function GroupDetailModal({
                             </p>
                             {a.admin_comment && (
                               <p className="text-white/50 text-xs mt-1 italic">
-                                „{a.admin_comment}"
+                                „{a.admin_comment}“
                               </p>
                             )}
                           </div>
@@ -283,7 +242,7 @@ function QuestionsTab() {
   const [editing, setEditing] = useState<Question | null>(null);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
-  const [origin, setOrigin] = useState("");
+  const origin = useOrigin();
 
   const load = useCallback(async () => {
     const { data } = await supabase.from("questions").select("*").order("order_number");
@@ -291,7 +250,6 @@ function QuestionsTab() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { setOrigin(window.location.origin); }, []);
 
   const handleSave = async () => {
     if (!editing) return;
@@ -370,8 +328,12 @@ function QuestionsTab() {
   };
 
   const handleDelete = async (id: number) => {
-    if (!confirm("Opravdu smazat otázku?")) return;
-    await supabase.from("questions").delete().eq("id", id);
+    if (!confirm(
+      "Opravdu smazat otázku?\n\nSkupiny, které ji mají v pořadí, ji při hře přeskočí " +
+      "(uvidí hlášku „Jejda, tahle otázka nám utekla“). Už zadané odpovědi a body zůstanou."
+    )) return;
+    const { error } = await supabase.from("questions").delete().eq("id", id);
+    if (error) setMsg("Chyba: " + error.message);
     load();
   };
 
@@ -498,7 +460,7 @@ function QuestionsTab() {
             <div className="bg-orange-500/15 border border-orange-400/40 rounded-xl px-3 py-2 text-orange-200 text-sm">
               <strong>Pořadí {orderNum} je už obsazené.</strong> Používá ho otázka „
               {orderCollision.question_text.slice(0, 60)}
-              {orderCollision.question_text.length > 60 ? "…" : ""}". Každé číslo smí patřit
+              {orderCollision.question_text.length > 60 ? "…" : ""}“. Každé číslo smí patřit
               jen jedné otázce — jinak se otázka neuloží.
             </div>
           )}
@@ -594,7 +556,12 @@ function QuestionsTab() {
           placeholder: "Skvělá práce! Hned vím o trochu víc!",
         })}
 
-        {field("qr_value", "QR kód hodnota", { placeholder: "např. q1" })}
+        {field("qr_value", "QR kód hodnota", {
+          placeholder: "např. q1",
+          hint: editing.id
+            ? "Pozor: změna hodnoty znamená vytisknout nový QR kód. Skupiny, které už hrají, tuto otázku přeskočí."
+            : undefined,
+        })}
         <ImageUpload
           value={editing.background_url}
           onChange={(url) => setEditing({ ...editing, background_url: url })}
@@ -761,6 +728,14 @@ function QuestionsTab() {
               <button onClick={() => { setMsg(""); setEditing(q); }} className="bg-white/10 hover:bg-white/20 rounded-lg px-3 py-1.5 text-sm">
                 Upravit
               </button>
+              <a
+                href={`/admin/nahled?q=${q.id}`}
+                target="_blank"
+                rel="noopener"
+                className="bg-white/10 hover:bg-white/20 rounded-lg px-3 py-1.5 text-sm text-center"
+              >
+                Náhled
+              </a>
               <QuestionQRDownload qrValue={q.qr_value} origin={origin} />
               {isPhoto && (
                 <a
@@ -785,7 +760,6 @@ function QuestionsTab() {
 
 // ─── Classes tab ──────────────────────────────────────────────────────────────
 function ClassesTab() {
-  const router = useRouter();
   const [classes, setClasses] = useState<ClassRow[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -793,12 +767,8 @@ function ClassesTab() {
   const [newClassName, setNewClassName] = useState("");
   const [creating, setCreating] = useState(false);
   const [msg, setMsg] = useState("");
-  const [origin, setOrigin] = useState("");
+  const origin = useOrigin();
   const [selectedGroup, setSelectedGroup] = useState<Group | null>(null);
-
-  useEffect(() => {
-    setOrigin(window.location.origin);
-  }, []);
 
   const loadClasses = useCallback(async () => {
     const { data } = await supabase.from("classes").select("*").order("created_at", { ascending: false });
@@ -810,7 +780,11 @@ function ClassesTab() {
     setQuestions(data ?? []);
   }, []);
 
-  useEffect(() => { loadClasses(); loadQuestions(); }, [loadClasses, loadQuestions]);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- načtení dat; stav se mění až po odpovědi databáze
+    loadClasses();
+    loadQuestions();
+  }, [loadClasses, loadQuestions]);
 
   const loadGroups = async (classId: string) => {
     const { data } = await supabase
@@ -834,8 +808,14 @@ function ClassesTab() {
     }
     setCreating(true);
     setMsg("");
-    const pin = generatePin();
-    const { error } = await supabase.from("classes").insert({ pin, name: newClassName.trim() });
+    // PIN musí být unikátní – při (vzácné) shodě zkusíme jiný.
+    let pin = "";
+    let error: { message: string; code?: string } | null = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      pin = generatePin();
+      ({ error } = await supabase.from("classes").insert({ pin, name: newClassName.trim() }));
+      if (!error || error.code !== "23505") break;
+    }
     setCreating(false);
     if (error) { setMsg("Chyba: " + error.message); return; }
     setMsg(`Třída vytvořena · PIN: ${pin}`);
@@ -845,16 +825,18 @@ function ClassesTab() {
 
   const handleDeleteClass = async (id: string) => {
     if (!confirm("Smazat třídu a všechny skupiny?")) return;
-    await supabase.from("groups").delete().eq("class_id", id);
-    await supabase.from("classes").delete().eq("id", id);
+    // skupiny a jejich odpovědi smaže databáze s třídou (ON DELETE CASCADE)
+    const { error } = await supabase.from("classes").delete().eq("id", id);
+    if (error) { setMsg("Chyba: " + error.message); return; }
     setClasses((prev) => prev.filter((c) => c.id !== id));
     if (expanded === id) setExpanded(null);
   };
 
   const handleDeleteGroup = async (classId: string, groupId: string) => {
     if (!confirm("Smazat skupinu?")) return;
-    await supabase.from("answers").delete().eq("group_id", groupId);
-    await supabase.from("groups").delete().eq("id", groupId);
+    // odpovědi skupiny smaže databáze se skupinou (ON DELETE CASCADE)
+    const { error } = await supabase.from("groups").delete().eq("id", groupId);
+    if (error) { setMsg("Chyba: " + error.message); return; }
     setGroups((prev) => ({
       ...prev,
       [classId]: (prev[classId] ?? []).filter((g) => g.id !== groupId),
@@ -1031,45 +1013,57 @@ function ClassesTab() {
 }
 
 // ─── Main Admin ───────────────────────────────────────────────────────────────
+// Editor: otázky i třídy. Lektor: jen třídy, skupiny a hodnocení.
 export default function AdminPage() {
-  const [authed, setAuthed] = useState(false);
-  const [tab, setTab] = useState<"questions" | "classes">("questions");
-
-  useEffect(() => {
-    if (localStorage.getItem("admin_auth") === "1") setAuthed(true);
-  }, []);
-
-  if (!authed) return <AdminLogin onLogin={() => setAuthed(true)} />;
+  const staff = useStaff();
+  const [tabChoice, setTab] = useState<"questions" | "classes" | "texts">("questions");
+  const isEditor = staff.role === "editor";
+  const tab = isEditor ? tabChoice : "classes";
+  const tabs = isEditor ? (["questions", "texts", "classes"] as const) : (["classes"] as const);
+  const TAB_LABELS = { questions: "Otázky", texts: "Texty", classes: "Třídy" } as const;
 
   return (
-    <div className="min-h-screen bg-gray-950 text-white">
-      <div className="border-b border-white/10 px-6 py-4 flex items-center justify-between">
-        <h1 className="font-bold text-lg">Zachraň Gutenberga · Admin</h1>
-        <button
-          onClick={() => { localStorage.removeItem("admin_auth"); setAuthed(false); }}
-          className="text-white/40 hover:text-white text-sm"
-        >
-          Odhlásit
-        </button>
-      </div>
+    <AdminGate {...staff}>
+      <div className="min-h-screen bg-gray-950 text-white">
+        <div className="border-b border-white/10 px-6 py-4 flex items-center justify-between gap-4">
+          <h1 className="font-bold text-lg">Zachraň Gutenberga · Admin</h1>
+          <div className="flex items-center gap-3 text-sm">
+            <Link
+              href="/admin/nahled"
+              target="_blank"
+              rel="noopener"
+              className="bg-white/10 hover:bg-white/20 rounded-lg px-3 py-1.5"
+              title="Projít všechna stanoviště tak, jak je vidí hráč"
+            >
+              👁 Náhled hry
+            </Link>
+            <span className="text-white/40 hidden sm:inline">
+              {staff.name} · {isEditor ? "editor" : "lektor"}
+            </span>
+            <button onClick={signOutStaff} className="text-white/40 hover:text-white">
+              Odhlásit
+            </button>
+          </div>
+        </div>
 
-      <div className="flex border-b border-white/10">
-        {(["questions", "classes"] as const).map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`px-6 py-3 font-medium text-sm transition-colors ${
-              tab === t ? "border-b-2 border-blue-500 text-blue-400" : "text-white/50 hover:text-white"
-            }`}
-          >
-            {t === "questions" ? "Otázky" : "Třídy"}
-          </button>
-        ))}
-      </div>
+        <div className="flex border-b border-white/10">
+          {tabs.map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={`px-6 py-3 font-medium text-sm transition-colors ${
+                tab === t ? "border-b-2 border-blue-500 text-blue-400" : "text-white/50 hover:text-white"
+              }`}
+            >
+              {TAB_LABELS[t]}
+            </button>
+          ))}
+        </div>
 
-      <div className="max-w-3xl mx-auto px-6 py-6">
-        {tab === "questions" ? <QuestionsTab /> : <ClassesTab />}
+        <div className="max-w-3xl mx-auto px-6 py-6">
+          {tab === "questions" ? <QuestionsTab /> : tab === "texts" ? <TextsTab /> : <ClassesTab />}
+        </div>
       </div>
-    </div>
+    </AdminGate>
   );
 }

@@ -7,28 +7,7 @@ import MobileContainer from "@/components/layout/MobileContainer";
 import { supabase } from "@/lib/supabase";
 import { useSession } from "@/lib/session";
 import { generateQuestionOrder } from "@/lib/questionOrder";
-
-// ─── Generátor knihovních jmen ────────────────────────────────────────────────
-const ADJECTIVES = [
-  "modrý", "zasněný", "mladý", "statečný", "chytrý", "milý", "tichý",
-  "zvídavý", "tvořivý", "moudrý", "odvážný", "hravý", "laskavý",
-  "bystrý", "klidný", "tajemný", "veselý", "pilný", "šikovný",
-  "prozíravý", "nadaný", "zvědavý", "všímavý", "věrný", "romantický",
-  "zvědavý", "tichý", "bledý", "ostrý", "bledý",
-];
-const NOUNS = [
-  "knihomol", "čtenář", "hrdina", "badatel", "písař", "knihovník",
-  "strážce", "kronikář", "vypravěč", "učitel", "mág", "poutník",
-  "hledač", "svědek", "stopař", "kartograf", "alchymista", "básník",
-  "detektiv", "luštitel", "archivář", "průzkumník", "učenec", "myslivec",
-];
-
-function genName(): string {
-  const a = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
-  const n = NOUNS[Math.floor(Math.random() * NOUNS.length)];
-  return `${a}_${n}`;
-}
-
+import { generateName } from "@/lib/names";
 
 export default function Home() {
   const router = useRouter();
@@ -41,35 +20,18 @@ export default function Home() {
     setLoading(true);
     setStatus("Připravujeme tvé jméno…");
 
-    let name = "";
-    for (let attempt = 0; attempt < 20; attempt++) {
-      const candidate = genName();
-      const { data: exists } = await supabase
-        .from("groups")
-        .select("id")
-        .eq("name", candidate)
-        .eq("is_solo", true)
-        .maybeSingle();
-      if (!exists) { name = candidate; break; }
-    }
-    if (!name) {
-      name = `${genName()}_${Math.floor(Math.random() * 1000)}`;
-    }
+    // Jméno je unikátní – když už ho někdo má, databáze k němu přidá číslo.
+    const name = generateName();
 
     setStatus("Vytváříme tvou hru…");
 
     const order = await generateQuestionOrder();
-    const { data: group, error } = await supabase
-      .from("groups")
-      .insert({
-        class_id: null,
-        name,
-        question_order: order,
-        total_points: 0,
-        is_solo: true,
-      })
-      .select()
-      .single();
+    const { data, error } = await supabase.rpc("create_group", {
+      p_name: name,
+      p_pin: null,
+      p_order: order,
+    });
+    const group = data?.[0];
 
     if (error || !group) {
       setStatus("Nepodařilo se spustit hru. Zkus to znovu.");
@@ -80,8 +42,10 @@ export default function Home() {
     setSession({
       mode: "solo",
       groupId: group.id,
+      groupSecret: group.secret,
       groupName: group.name,
       classId: null,
+      className: null,
       questionOrder: order,
       currentQuestionIndex: 0,
     });

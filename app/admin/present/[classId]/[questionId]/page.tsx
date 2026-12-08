@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { useStaff } from "@/lib/staff";
+import AdminGate from "@/components/admin/AdminGate";
 import type { Database } from "@/types/database";
 
 type Question = Database["public"]["Tables"]["questions"]["Row"];
@@ -13,11 +16,19 @@ type ClassRow = Database["public"]["Tables"]["classes"]["Row"];
 type PhotoAnswer = Answer & { group?: Group };
 
 export default function ClassPresentPage() {
+  const staff = useStaff();
+  return (
+    <AdminGate {...staff}>
+      <ClassPresent />
+    </AdminGate>
+  );
+}
+
+function ClassPresent() {
   const params = useParams();
   const classId = params.classId as string;
   const questionId = parseInt(params.questionId as string);
 
-  const [authed, setAuthed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [question, setQuestion] = useState<Question | null>(null);
   const [cls, setCls] = useState<ClassRow | null>(null);
@@ -30,12 +41,7 @@ export default function ClassPresentPage() {
   const [phase, setPhase] = useState<"review" | "leaderboard">("review");
   const [leaderboard, setLeaderboard] = useState<Group[]>([]);
 
-  useEffect(() => {
-    if (localStorage.getItem("admin_auth") === "1") setAuthed(true);
-  }, []);
-
   const load = useCallback(async () => {
-    setLoading(true);
     const [{ data: q }, { data: c }, { data: grp }] = await Promise.all([
       supabase.from("questions").select("*").eq("id", questionId).single(),
       supabase.from("classes").select("*").eq("id", classId).single(),
@@ -61,26 +67,35 @@ export default function ClassPresentPage() {
       .not("photo_url", "is", null)
       .order("completed_at", { ascending: true });
 
-    setPhotos((ans ?? []).map((a) => ({ ...a, group: groupMap.get(a.group_id) })));
+    const list = (ans ?? []).map((a) => ({ ...a, group: groupMap.get(a.group_id) }));
+    setPhotos(list);
+    setIdx(0);
+    setPointsInput(list[0]?.admin_points ?? q?.max_points ?? 0);
     setLoading(false);
   }, [classId, questionId]);
 
-  useEffect(() => { if (authed) load(); }, [authed, load]);
-
-  // Při přechodu na jinou fotku předvyplň bodové pole
   useEffect(() => {
-    const current = photos[idx];
-    if (!current) return;
-    setPointsInput(current.admin_points ?? question?.max_points ?? 0);
-    setSavedFlash(false);
-  }, [idx, photos, question]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- načtení dat; stav se mění až po odpovědi databáze
+    load();
+  }, [load]);
 
   const current = photos[idx];
 
-  const handleSave = async () => {
-    if (!current || !question) return;
+  /** Přejde na jinou fotku a předvyplní její body. */
+  const goTo = (i: number) => {
+    const next = photos[i];
+    if (!next) return;
+    setIdx(i);
+    setPointsInput(next.admin_points ?? question?.max_points ?? 0);
+    setSavedFlash(false);
+  };
+
+  /** Uloží body aktuální fotky (jen když je co ukládat). Vrací false při chybě. */
+  const handleSave = async (): Promise<boolean> => {
+    if (!current || !question) return true;
     const maxPoints = question.max_points ?? 0;
     const pts = Math.max(0, Math.min(maxPoints, pointsInput || 0));
+    if (current.admin_graded && current.admin_points === pts) return true;
     setSaving(true);
 
     const { error } = await supabase
@@ -95,14 +110,9 @@ export default function ClassPresentPage() {
     if (error) {
       alert("Chyba při ukládání: " + error.message);
       setSaving(false);
-      return;
+      return false;
     }
-
-    const oldPoints = current.points_earned ?? 0;
-    const delta = pts - oldPoints;
-    if (delta !== 0) {
-      await supabase.rpc("increment_group_points", { gid: current.group_id, pts: delta });
-    }
+    // Body skupiny přepočítá databáze sama.
 
     // Aktualizuj lokální stav, ať se to nemusí znovu natahovat z DB
     setPhotos((prev) =>
@@ -112,6 +122,7 @@ export default function ClassPresentPage() {
     );
     setSaving(false);
     setSavedFlash(true);
+    return true;
   };
 
   const goToLeaderboard = async () => {
@@ -124,28 +135,25 @@ export default function ClassPresentPage() {
     setPhase("leaderboard");
   };
 
-  const handleNext = () => {
+  // Při přechodu na další/předchozí fotku se body aktuální fotky uloží samy.
+  const handleNext = async () => {
+    if (saving) return;
+    if (!(await handleSave())) return;
     if (idx < photos.length - 1) {
-      setIdx((i) => i + 1);
+      goTo(idx + 1);
       return;
     }
-    // Poslední fotka -> potvrzení a přechod na žebříček
-    if (window.confirm("Přejete si uložit hodnocení?")) {
+    // Poslední fotka -> hodnocení je uložené, přechod na žebříček
+    if (window.confirm("Hodnocení je uložené. Zobrazit žebříček třídy?")) {
       goToLeaderboard();
     }
   };
 
-  const handlePrev = () => {
-    setIdx((i) => Math.max(0, i - 1));
+  const handlePrev = async () => {
+    if (saving || idx === 0) return;
+    if (!(await handleSave())) return;
+    goTo(idx - 1);
   };
-
-  if (!authed) {
-    return (
-      <div className="min-h-screen bg-gray-950 text-white flex items-center justify-center">
-        <a href="/admin" className="text-blue-400 underline">Přihlas se v adminu</a>
-      </div>
-    );
-  }
 
   if (loading) {
     return <div className="min-h-screen bg-black text-white flex items-center justify-center animate-pulse">Načítám…</div>;
@@ -177,7 +185,7 @@ export default function ClassPresentPage() {
             <p className="text-white/40 text-center py-8">Tato třída zatím nemá žádné skupiny.</p>
           )}
         </div>
-        <a href="/admin" className="text-blue-400 underline text-sm mt-8">← Zpět do adminu</a>
+        <Link href="/admin" className="text-blue-400 underline text-sm mt-8">← Zpět do adminu</Link>
       </div>
     );
   }
@@ -191,7 +199,7 @@ export default function ClassPresentPage() {
       <div className="min-h-screen bg-black text-white flex flex-col items-center justify-center gap-4">
         <p className="text-2xl">📷 Žádné fotky zatím</p>
         <p className="text-white/50">Až skupiny z téhle třídy odpoví, objeví se tady.</p>
-        <a href="/admin" className="text-blue-400 underline text-sm">← Zpět do adminu</a>
+        <Link href="/admin" className="text-blue-400 underline text-sm">← Zpět do adminu</Link>
       </div>
     );
   }
@@ -203,7 +211,7 @@ export default function ClassPresentPage() {
       {/* Top bar */}
       <div className="flex items-center justify-between px-6 py-3 bg-gray-950/80 backdrop-blur border-b border-white/10">
         <div className="flex items-center gap-3 min-w-0">
-          <a href="/admin" className="text-white/40 hover:text-white text-sm shrink-0">← Admin</a>
+          <Link href="/admin" className="text-white/40 hover:text-white text-sm shrink-0">← Admin</Link>
           <span className="text-white/20 shrink-0">|</span>
           <span className="text-sm truncate">{cls?.name} · otázka #{question.order_number}</span>
         </div>
@@ -249,10 +257,13 @@ export default function ClassPresentPage() {
             disabled={saving}
             className="bg-blue-600 hover:bg-blue-500 disabled:bg-white/10 rounded-lg px-4 py-2 text-sm font-bold"
           >
-            {saving ? "Ukládám…" : "Odeslat"}
+            {saving ? "Ukládám…" : "Uložit"}
           </button>
           {savedFlash && <span className="text-green-400 text-sm">✓ Uloženo</span>}
         </div>
+        <p className="text-white/30 text-xs text-center mt-2">
+          Body se uloží i samy při přechodu na další fotku.
+        </p>
       </div>
 
       {/* Navigace mezi fotkami */}
